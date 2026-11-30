@@ -125,6 +125,13 @@ pub(crate) struct StackingContextParentInfo {
     perspective_node: Option<ScrollTreeNodeId>,
     /// The [`ContainerTimingRoots`] established by the parent box.
     container_timing_roots: ContainerTimingRoots,
+    /// The `touch-action` restriction that applies to touches starting on this box or
+    /// its descendants: the intersection of the `touch-action` values of the box chain
+    /// between them and the nearest ancestor that can be panned by touch (exclusive).
+    /// That ancestor's own `touch-action` is stored on its scroll node and applied by
+    /// the compositor instead.
+    /// <https://w3c.github.io/pointerevents/#determining-supported-direct-manipulation-behavior>
+    touch_action: TouchAction,
 }
 
 impl StackingContextParentInfo {
@@ -194,6 +201,21 @@ impl StackingContextParentInfo {
             })
         });
 
+        let touch_action = {
+            let overflow = style.effective_overflow(fragment.base.flags);
+            let scrolls_via_user_input =
+                |overflow| matches!(overflow, ComputedOverflow::Scroll | ComputedOverflow::Auto);
+            if scrolls_via_user_input(overflow.x) || scrolls_via_user_input(overflow.y) {
+                // This box can be panned by touch itself, so the restriction
+                // starts fresh for its descendants. Its own `touch-action` is
+                // applied by the compositor from its scroll node.
+                TouchAction::Auto
+            } else {
+                self.touch_action
+                    .intersect(TouchAction::from(style.get_box().touch_action))
+            }
+        };
+
         Self {
             text_decorations,
             participates_in_a_3d_rendering_context,
@@ -202,6 +224,7 @@ impl StackingContextParentInfo {
                 &self.container_timing_roots,
                 &fragment.base,
             ),
+            touch_action,
         }
     }
 }
@@ -511,6 +534,13 @@ pub struct StackingContext {
     #[conditional_malloc_size_of]
     pub(crate) container_timing_roots: ContainerTimingRoots,
 
+    /// The `touch-action` restriction of the box tree at this [`StackingContext`]'s
+    /// establishing fragment (exclusive), captured while the tree was built. This
+    /// follows the box tree, unlike the paint traversal state, which does not descend
+    /// through hoisted stacking contexts.
+    /// <https://w3c.github.io/pointerevents/#determining-supported-direct-manipulation-behavior>
+    pub(crate) touch_action: TouchAction,
+
     /// If this [`StackingContext`] also created a WebRender reference frame, this field
     /// holds information about that reference frame.
     pub(crate) reference_frame_info: Option<StackingContextReferenceFrameInfo>,
@@ -532,6 +562,7 @@ impl StackingContext {
             z_index: 0,
             text_decorations: Default::default(),
             container_timing_roots: None,
+            touch_action: TouchAction::Auto,
             reference_frame_info: None,
             participates_in_a_3d_rendering_context: false,
         }
@@ -561,6 +592,7 @@ impl StackingContext {
             z_index,
             text_decorations: parent_info.text_decorations.clone(),
             container_timing_roots: parent_info.container_timing_roots.clone(),
+            touch_action: parent_info.touch_action,
             reference_frame_info,
             participates_in_a_3d_rendering_context: parent_info
                 .participates_in_a_3d_rendering_context,

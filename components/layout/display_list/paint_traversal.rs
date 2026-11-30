@@ -6,7 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use app_units::Au;
+use paint_api::display_list::TouchAction;
 use servo_base::id::ScrollTreeNodeId;
+use style::computed_values::overflow_x::T as ComputedOverflow;
 use style::values::computed::TextDecorationLine;
 
 use crate::display_list::{
@@ -587,6 +589,13 @@ pub(crate) struct TraversalState {
     /// Note that this does not include the box currently being visited, see
     /// [`Self::container_timing_roots_including`].
     pub container_timing_roots: ContainerTimingRoots,
+    /// The `touch-action` restriction that applies to touches starting on this
+    /// fragment or its descendants: the intersection of the `touch-action`
+    /// values of the fragment chain between them and the nearest ancestor that
+    /// can be panned by touch (exclusive). That ancestor's own `touch-action`
+    /// is stored on its scroll node and applied by the compositor instead.
+    /// <https://w3c.github.io/pointerevents/#determining-supported-direct-manipulation-behavior>
+    pub touch_action: TouchAction,
 }
 
 impl Default for TraversalState {
@@ -599,6 +608,7 @@ impl Default for TraversalState {
             accumulated_opacity: 1.0,
             containing_element_tag: Default::default(),
             container_timing_roots: Default::default(),
+            touch_action: TouchAction::Auto,
         }
     }
 }
@@ -639,6 +649,20 @@ impl TraversalState {
             },
         };
 
+        let touch_action = {
+            let overflow = style.effective_overflow(box_fragment.base.flags);
+            let scrolls_via_user_input =
+                |overflow| matches!(overflow, ComputedOverflow::Scroll | ComputedOverflow::Auto);
+            if scrolls_via_user_input(overflow.x) || scrolls_via_user_input(overflow.y) {
+                // This box can be panned by touch itself, so the restriction
+                // starts fresh for its descendants.
+                TouchAction::Auto
+            } else {
+                self.touch_action
+                    .intersect(TouchAction::from(style.get_box().touch_action))
+            }
+        };
+
         Self {
             origin: self.origin + box_fragment.content_rect().origin.to_vector(),
             spatial_id: box_fragment
@@ -648,6 +672,7 @@ impl TraversalState {
             text_decorations,
             accumulated_opacity: self.accumulated_opacity * style.slow_clone_opacity(),
             container_timing_roots: self.container_timing_roots_including(box_fragment),
+            touch_action,
             // From <https://www.w3.org/TR/paint-timing/#sec-modifications-dom>:
             // > Let element be the Element which determines the containing block of text.
             // > Append text to element’s set of owned text nodes.
@@ -697,6 +722,7 @@ impl TraversalState {
                 positioning_fragment.style.borrow().slow_clone_opacity(),
             containing_element_tag: self.containing_element_tag,
             container_timing_roots: self.container_timing_roots.clone(),
+            touch_action: self.touch_action,
         }
     }
 
@@ -712,6 +738,11 @@ impl TraversalState {
                     .map_or(1.0, |fragment| fragment.style().slow_clone_opacity()),
             containing_element_tag: self.containing_element_tag,
             container_timing_roots: stacking_context.container_timing_roots.clone(),
+            // The `touch-action` restriction captured on the stacking context when
+            // the stacking context tree was built, which follows the box tree
+            // (unlike the traversal state, which does not descend through hoisted
+            // stacking contexts).
+            touch_action: stacking_context.touch_action,
         }
     }
 }

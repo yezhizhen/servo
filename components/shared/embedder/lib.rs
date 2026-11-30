@@ -1043,6 +1043,14 @@ pub struct PaintHitTestResult {
 
     /// The [`ExternalScrollId`] of the scroll tree node associated with this hit test item.
     pub external_scroll_id: ExternalScrollId,
+
+    /// The `touch-action` restriction of the hit test item: the intersection of the
+    /// `touch-action` values of the touched element and its ancestors up to (but
+    /// excluding) the nearest ancestor scroll container that can be panned by touch.
+    /// That scroll container's own `touch-action` is stored on its scroll node, so
+    /// the effective behavior of a gesture is this value intersected with the
+    /// `touch-action` of the scroll node in [`Self::external_scroll_id`].
+    pub touch_action: TouchAction,
 }
 
 /// For a given pipeline, whether any animations are currently running

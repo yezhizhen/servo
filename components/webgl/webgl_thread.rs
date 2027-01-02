@@ -3162,6 +3162,9 @@ fn convert_rgba8<'a, const OUT_BPP: usize>(
     pixels: Cow<'a, [u8]>,
     convert: impl Fn(&[u8; 4]) -> [u8; OUT_BPP],
 ) -> Cow<'a, [u8]> {
+    const {
+        assert!(OUT_BPP <= 4);
+    }
     let pixel_count = pixels.len() / 4;
     match pixels {
         Cow::Owned(mut pixels) => {
@@ -3245,25 +3248,19 @@ fn image_to_tex_image_data<'a>(
             p.to_ne_bytes()
         }),
         // The packed `_REV` types hold the first component in the lowest bits.
-        (TexFormat::RGBA, TexDataType::UnsignedInt2101010Rev) => {
-            for rgba8 in pixels.to_mut().chunks_mut(4) {
-                let p = rescale_unorm8(rgba8[0], 10) |
-                    (rescale_unorm8(rgba8[1], 10) << 10) |
-                    (rescale_unorm8(rgba8[2], 10) << 20) |
-                    (rescale_unorm8(rgba8[3], 2) << 30);
-                NativeEndian::write_u32(rgba8, p);
-            }
-            pixels
-        },
-        (TexFormat::RGB, TexDataType::UnsignedInt10f11f11fRev) => {
-            for rgba8 in pixels.to_mut().chunks_mut(4) {
-                let p = unorm8_to_ufloat_bits(rgba8[0], 6) |
-                    (unorm8_to_ufloat_bits(rgba8[1], 6) << 11) |
-                    (unorm8_to_ufloat_bits(rgba8[2], 5) << 22);
-                NativeEndian::write_u32(rgba8, p);
-            }
-            pixels
-        },
+        (TexFormat::RGBA, TexDataType::UnsignedInt2101010Rev) => convert_rgba8(pixels, |rgba| {
+            let p = rescale_unorm8(rgba[0], 10) |
+                (rescale_unorm8(rgba[1], 10) << 10) |
+                (rescale_unorm8(rgba[2], 10) << 20) |
+                (rescale_unorm8(rgba[3], 2) << 30);
+            p.to_ne_bytes()
+        }),
+        (TexFormat::RGB, TexDataType::UnsignedInt10f11f11fRev) => convert_rgba8(pixels, |rgba| {
+            let p = unorm8_to_ufloat_bits(rgba[0], 6) |
+                (unorm8_to_ufloat_bits(rgba[1], 6) << 11) |
+                (unorm8_to_ufloat_bits(rgba[2], 5) << 22);
+            p.to_ne_bytes()
+        }),
         (TexFormat::RGBA, TexDataType::Float) => {
             let mut rgbaf32 = Vec::<u8>::with_capacity(pixel_count * 16);
             for rgba8 in pixels.chunks(4) {
@@ -3300,19 +3297,11 @@ fn image_to_tex_image_data<'a>(
         },
 
         (TexFormat::Alpha, TexDataType::Float) => {
-            for rgba8 in pixels.to_mut().chunks_mut(4) {
-                let p = unorm8_to_float(rgba8[3]);
-                NativeEndian::write_f32(rgba8, p);
-            }
-            pixels
+            convert_rgba8(pixels, |rgba| unorm8_to_float(rgba[3]).to_ne_bytes())
         },
 
         (TexFormat::Luminance, TexDataType::Float) | (TexFormat::Red, TexDataType::Float) => {
-            for rgba8 in pixels.to_mut().chunks_mut(4) {
-                let p = unorm8_to_float(rgba8[0]);
-                NativeEndian::write_f32(rgba8, p);
-            }
-            pixels
+            convert_rgba8(pixels, |rgba| unorm8_to_float(rgba[0]).to_ne_bytes())
         },
 
         (TexFormat::LuminanceAlpha, TexDataType::Float) => {
@@ -3382,24 +3371,24 @@ fn image_to_tex_image_data<'a>(
                 .to_bits()
                 .to_ne_bytes()
         }),
-        (TexFormat::LuminanceAlpha, TexDataType::HalfFloat) => {
-            for rgba8 in pixels.to_mut().chunks_mut(4) {
-                let lum = f16::from_f32(unorm8_to_float(rgba8[0])).to_bits();
-                let a = f16::from_f32(unorm8_to_float(rgba8[3])).to_bits();
-                NativeEndian::write_u16(&mut rgba8[0..2], lum);
-                NativeEndian::write_u16(&mut rgba8[2..4], a);
-            }
-            pixels
-        },
-        (TexFormat::RG, TexDataType::HalfFloat) => {
-            for rgba8 in pixels.to_mut().chunks_mut(4) {
-                let r = f16::from_f32(unorm8_to_float(rgba8[0])).to_bits();
-                let g = f16::from_f32(unorm8_to_float(rgba8[1])).to_bits();
-                NativeEndian::write_u16(&mut rgba8[0..2], r);
-                NativeEndian::write_u16(&mut rgba8[2..4], g);
-            }
-            pixels
-        },
+        (TexFormat::LuminanceAlpha, TexDataType::HalfFloat) => convert_rgba8(pixels, |rgba| {
+            let lum = f16::from_f32(unorm8_to_float(rgba[0]))
+                .to_bits()
+                .to_ne_bytes();
+            let a = f16::from_f32(unorm8_to_float(rgba[3]))
+                .to_bits()
+                .to_ne_bytes();
+            [lum[0], lum[1], a[0], a[1]]
+        }),
+        (TexFormat::RG, TexDataType::HalfFloat) => convert_rgba8(pixels, |rgba| {
+            let r = f16::from_f32(unorm8_to_float(rgba[0]))
+                .to_bits()
+                .to_ne_bytes();
+            let g = f16::from_f32(unorm8_to_float(rgba[1]))
+                .to_bits()
+                .to_ne_bytes();
+            [r[0], r[1], g[0], g[1]]
+        }),
 
         // Validation should have ensured that we only hit the
         // above cases, but we haven't turned the (format, type)

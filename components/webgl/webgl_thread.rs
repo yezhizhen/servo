@@ -3155,9 +3155,10 @@ fn prepare_pixels(
     pixels
 }
 
-/// Converts RGBA8 pixels to a smaller output format. Owned buffers are
-/// converted in place; borrowed buffers allocate only the exact output size.
-fn shrink_rgba8<'a, const OUT_BPP: usize>(
+/// Converts RGBA8 pixels to a format with at most 4 bytes per pixel.
+/// Owned buffers are converted in place.
+/// Borrowed buffers allocate only the exact output size.
+fn convert_rgba8<'a, const OUT_BPP: usize>(
     pixels: Cow<'a, [u8]>,
     convert: impl Fn(&[u8; 4]) -> [u8; OUT_BPP],
 ) -> Cow<'a, [u8]> {
@@ -3208,36 +3209,36 @@ fn image_to_tex_image_data<'a>(
         (TexFormat::RGBAInteger, TexDataType::UnsignedByte) => pixels,
         (TexFormat::RGB, TexDataType::UnsignedByte) |
         (TexFormat::RGBInteger, TexDataType::UnsignedByte) => {
-            shrink_rgba8(pixels, |rgba| [rgba[0], rgba[1], rgba[2]])
+            convert_rgba8(pixels, |rgba| [rgba[0], rgba[1], rgba[2]])
         },
-        (TexFormat::Alpha, TexDataType::UnsignedByte) => shrink_rgba8(pixels, |rgba| [rgba[3]]),
+        (TexFormat::Alpha, TexDataType::UnsignedByte) => convert_rgba8(pixels, |rgba| [rgba[3]]),
         (TexFormat::Luminance, TexDataType::UnsignedByte) |
         (TexFormat::Red, TexDataType::UnsignedByte) |
         (TexFormat::RedInteger, TexDataType::UnsignedByte) => {
-            shrink_rgba8(pixels, |rgba| [rgba[0]])
+            convert_rgba8(pixels, |rgba| [rgba[0]])
         },
         (TexFormat::LuminanceAlpha, TexDataType::UnsignedByte) => {
-            shrink_rgba8(pixels, |rgba| [rgba[0], rgba[3]])
+            convert_rgba8(pixels, |rgba| [rgba[0], rgba[3]])
         },
         (TexFormat::RG, TexDataType::UnsignedByte) |
         (TexFormat::RGInteger, TexDataType::UnsignedByte) => {
-            shrink_rgba8(pixels, |rgba| [rgba[0], rgba[1]])
+            convert_rgba8(pixels, |rgba| [rgba[0], rgba[1]])
         },
-        (TexFormat::RGBA, TexDataType::UnsignedShort4444) => shrink_rgba8(pixels, |rgba| {
+        (TexFormat::RGBA, TexDataType::UnsignedShort4444) => convert_rgba8(pixels, |rgba| {
             let p = ((rgba[0] as u16 & 0xf0) << 8) |
                 ((rgba[1] as u16 & 0xf0) << 4) |
                 (rgba[2] as u16 & 0xf0) |
                 ((rgba[3] as u16 & 0xf0) >> 4);
             p.to_ne_bytes()
         }),
-        (TexFormat::RGBA, TexDataType::UnsignedShort5551) => shrink_rgba8(pixels, |rgba| {
+        (TexFormat::RGBA, TexDataType::UnsignedShort5551) => convert_rgba8(pixels, |rgba| {
             let p = ((rgba[0] as u16 & 0xf8) << 8) |
                 ((rgba[1] as u16 & 0xf8) << 3) |
                 ((rgba[2] as u16 & 0xf8) >> 2) |
                 ((rgba[3] as u16) >> 7);
             p.to_ne_bytes()
         }),
-        (TexFormat::RGB, TexDataType::UnsignedShort565) => shrink_rgba8(pixels, |rgba| {
+        (TexFormat::RGB, TexDataType::UnsignedShort565) => convert_rgba8(pixels, |rgba| {
             let p = ((rgba[0] as u16 & 0xf8) << 8) |
                 ((rgba[1] as u16 & 0xfc) << 3) |
                 ((rgba[2] as u16 & 0xf8) >> 3);
@@ -3370,13 +3371,13 @@ fn image_to_tex_image_data<'a>(
             }
             Cow::Owned(rgbf16)
         },
-        (TexFormat::Alpha, TexDataType::HalfFloat) => shrink_rgba8(pixels, |rgba| {
+        (TexFormat::Alpha, TexDataType::HalfFloat) => convert_rgba8(pixels, |rgba| {
             f16::from_f32(unorm8_to_float(rgba[3]))
                 .to_bits()
                 .to_ne_bytes()
         }),
         (TexFormat::Luminance, TexDataType::HalfFloat) |
-        (TexFormat::Red, TexDataType::HalfFloat) => shrink_rgba8(pixels, |rgba| {
+        (TexFormat::Red, TexDataType::HalfFloat) => convert_rgba8(pixels, |rgba| {
             f16::from_f32(unorm8_to_float(rgba[0]))
                 .to_bits()
                 .to_ne_bytes()
